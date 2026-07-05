@@ -1,0 +1,7 @@
+{
+  "name": "incident-responder",
+  "version": "0.1.0",
+  "description": "AI incident auto-responder for live MTS-style services: detects trade-execution delay and connectivity-outage patterns, runs Codex-driven RCA, and executes policy-gated remediation with Discord approval and escalation.",
+  "skills": ["skills/incident-responder/SKILL.md"],
+  "entry": "run.py"
+}

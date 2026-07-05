@@ -1,0 +1,57 @@
+# Operator policy: thresholds and which actions run automatically vs.
+# require human approval. Edit this file — no code change needed.
+
+thresholds:
+  order_p95_limit_seconds: 3.0     # ① 매매 체결 지연: 주문→체결 P95 한계
+  timeout_error_rate_limit: 0.1    # ① 타임아웃 에러율 한계
+  response_ms_limit: 2000          # ② 헬스체크 응답시간 한계 (ms)
+  login_success_floor: 0.9         # ② 로그인 성공률 하한
+  sustain_seconds: 10              # 임계 초과가 이 시간 지속되면 인시던트
+  poll_interval_seconds: 5         # 헬스체크 폴링 주기
+
+max_rediagnosis_attempts: 2        # 승인 거부 시 재진단 횟수 상한
+
+holding_actions:                   # 승인 대기 중 버티기용 안전조치
+  EXECUTION_DELAY: [scale_out]
+  CONNECTIVITY_OUTAGE: [flush_gateway_cache]
+
+actions:
+  # ① 매매 체결 지연 — 자동
+  - action_id: scale_out
+    pattern: EXECUTION_DELAY
+    mode: auto
+  - action_id: reset_cache_pool
+    pattern: EXECUTION_DELAY
+    mode: auto
+  - action_id: divert_to_backup
+    pattern: EXECUTION_DELAY
+    mode: auto
+  # ① 매매 체결 지연 — 승인 필요
+  - action_id: restart_matching_engine
+    pattern: EXECUTION_DELAY
+    mode: approval
+    approval_timeout_seconds: 600
+    escalation_contact: secondary-oncall
+  - action_id: order_circuit_breaker
+    pattern: EXECUTION_DELAY
+    mode: approval
+    approval_timeout_seconds: 600
+    escalation_contact: secondary-oncall
+  # ② 접속 지연/먹통 — 자동
+  - action_id: exclude_and_restart_instance
+    pattern: CONNECTIVITY_OUTAGE
+    mode: auto
+  - action_id: flush_gateway_cache
+    pattern: CONNECTIVITY_OUTAGE
+    mode: auto
+  # ② 접속 지연/먹통 — 승인 필요
+  - action_id: rollback_deployment
+    pattern: CONNECTIVITY_OUTAGE
+    mode: approval
+    approval_timeout_seconds: 600
+    escalation_contact: secondary-oncall
+  - action_id: force_db_reconnect
+    pattern: CONNECTIVITY_OUTAGE
+    mode: approval
+    approval_timeout_seconds: 600
+    escalation_contact: secondary-oncall
