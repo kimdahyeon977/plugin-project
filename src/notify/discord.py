@@ -32,8 +32,9 @@ def _format(payload: dict) -> str:
     return (
         f"[APPROVAL NEEDED] incident {payload['incident_id']} ({payload['pattern']})\n"
         f"Diagnosis: {payload['rca_summary']}\n"
-        f"Proposed action: `{payload['action_id']}` — reply approve/deny within "
-        f"{payload['timeout_seconds']}s or this escalates."
+        f"Proposed action: `{payload['action_id']}` — decide within "
+        f"{payload['timeout_seconds']}s or this escalates. To decide, run:\n"
+        f"`python3 src/approve.py {payload['incident_id']} {payload['action_id']} approve` (or `deny`)"
     )
 
 

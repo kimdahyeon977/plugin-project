@@ -3,6 +3,8 @@ An approval-mode action never executes without an explicit approve; a
 timeout escalates instead, and a late decision is ignored."""
 from dataclasses import dataclass
 
+from incident import action_status
+
 
 @dataclass
 class _Pending:
@@ -82,7 +84,7 @@ class ApprovalCoordinator:
         result = self._executor.run(
             pending.action.action_id, pending.incident, why="approved by human operator"
         )
-        pending.entry["status"] = "executed" if result["status"] == "ok" else "failed"
+        pending.entry["status"] = action_status(result)
         pending.entry["executed_at"] = self._clock.now()
         self._close(key, pending)
 
@@ -99,12 +101,7 @@ class ApprovalCoordinator:
         pending.attempts += 1
         try:
             pending.incident.rca_summary = self._ai.diagnose(
-                {
-                    "incident_id": pending.incident.incident_id,
-                    "pattern": pending.incident.pattern,
-                    "signal": pending.incident.signal,
-                    "rediagnosis_attempt": pending.attempts,
-                }
+                pending.incident.diagnosis_context(rediagnosis_attempt=pending.attempts)
             )
             self._audit.record(
                 pending.incident.incident_id,
@@ -133,7 +130,7 @@ class ApprovalCoordinator:
             "escalated",
             f"action={pending.action.action_id} to={pending.action.escalation_contact}: {reason}",
         )
-        self._notifier.send(
+        result = self._notifier.send(
             {
                 "type": "escalation",
                 "incident_id": pending.incident.incident_id,
@@ -142,6 +139,13 @@ class ApprovalCoordinator:
                 "reason": reason,
             }
         )
+        if not result.ok:
+            self._audit.record(
+                pending.incident.incident_id,
+                "watcher",
+                "escalation_delivery_failed",
+                f"action={pending.action.action_id}: {result.detail}",
+            )
         self._close(key, pending)
 
     def _close(self, key, pending):

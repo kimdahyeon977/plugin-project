@@ -2,6 +2,8 @@
 
 set -euo pipefail
 
+cd "${CLAUDE_PROJECT_DIR:-$(dirname "$0")/../..}"
+
 status_file=".claude/last-test-status"
 
 if [ ! -f "$status_file" ]; then

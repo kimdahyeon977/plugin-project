@@ -94,7 +94,7 @@ def default_policy_dict():
     }
 
 
-def build_runtime(tmp_path, policy_dict=None, notifier=None, ai_runner=None):
+def build_runtime(tmp_path, policy_dict=None, notifier=None, ai_runner=None, wire_sampler=False):
     clock = FakeClock()
     policy = parse_policy(policy_dict or default_policy_dict())
     service = MockService(clock)
@@ -105,6 +105,7 @@ def build_runtime(tmp_path, policy_dict=None, notifier=None, ai_runner=None):
     executor = ActionExecutor(ACTIONS, audit, clock)
     reporter = Reporter(tmp_path / "reports")
     detector = Detector(policy, audit, clock)
+    sampler = Sampler(service)
     approvals = ApprovalCoordinator(
         policy=policy,
         notifier=notifier,
@@ -124,9 +125,10 @@ def build_runtime(tmp_path, policy_dict=None, notifier=None, ai_runner=None):
         reporter=reporter,
         detector=detector,
         clock=clock,
+        sampler=sampler if wire_sampler else None,
     )
     approvals.on_incident_complete = flow.finish
-    loop = WatcherLoop(Sampler(service), detector, flow, approvals, clock)
+    loop = WatcherLoop(sampler, detector, flow, approvals, clock)
     return SimpleNamespace(
         clock=clock,
         policy=policy,

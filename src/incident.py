@@ -6,11 +6,24 @@ PATTERNS = ("EXECUTION_DELAY", "CONNECTIVITY_OUTAGE")
 _ALLOWED = {
     "DETECTED": {"DIAGNOSING"},
     "DIAGNOSING": {"ACTING", "AWAITING_APPROVAL", "ESCALATED"},
-    "ACTING": {"AWAITING_APPROVAL", "RESOLVED"},
+    "ACTING": {"AWAITING_APPROVAL", "ESCALATED", "RESOLVED"},
     "AWAITING_APPROVAL": {"ACTING", "DIAGNOSING", "ESCALATED", "RESOLVED"},
     "ESCALATED": {"RESOLVED"},
     "RESOLVED": set(),
 }
+
+
+def action_status(result: dict) -> str:
+    return "executed" if result["status"] == "ok" else "failed"
+
+
+def action_record(action_id: str, mode: str, result: dict, at: float) -> dict:
+    return {
+        "action_id": action_id,
+        "mode": mode,
+        "status": action_status(result),
+        "executed_at": at,
+    }
 
 
 class InvalidTransition(RuntimeError):
@@ -31,6 +44,15 @@ class Incident:
         if new_state not in _ALLOWED.get(self.status, set()):
             raise InvalidTransition(f"{self.status} -> {new_state} is not allowed")
         self.status = new_state
+
+    def diagnosis_context(self, **extra) -> dict:
+        context = {
+            "incident_id": self.incident_id,
+            "pattern": self.pattern,
+            "signal": self.signal,
+        }
+        context.update(extra)
+        return context
 
     def to_dict(self) -> dict:
         return {

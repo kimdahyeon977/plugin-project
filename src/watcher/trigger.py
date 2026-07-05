@@ -3,9 +3,14 @@ Collaborators (AI runner, notifier, clock, executor) are injected; the flow
 itself never changes when policies or channels do."""
 import time
 
+from incident import action_record
+
 
 class IncidentFlow:
-    def __init__(self, policy, executor, approvals, ai_runner, audit, store, reporter, detector, clock):
+    def __init__(
+        self, policy, executor, approvals, ai_runner, audit, store, reporter,
+        detector, clock, sampler=None,
+    ):
         self._policy = policy
         self._executor = executor
         self._approvals = approvals
@@ -15,19 +20,14 @@ class IncidentFlow:
         self._reporter = reporter
         self._detector = detector
         self._clock = clock
+        self._sampler = sampler  # optional: re-check health before resolving
 
     def handle(self, incident):
         self._store.save(incident)
         incident.advance("DIAGNOSING")
         self._audit.record(incident.incident_id, "ai", "diagnosis_started", f"pattern={incident.pattern}")
         try:
-            incident.rca_summary = self._ai.diagnose(
-                {
-                    "incident_id": incident.incident_id,
-                    "pattern": incident.pattern,
-                    "signal": incident.signal,
-                }
-            )
+            incident.rca_summary = self._ai.diagnose(incident.diagnosis_context())
         except Exception as exc:
             incident.rca_summary = "diagnosis unavailable: AI runner failed"
             self._audit.record(incident.incident_id, "ai", "diagnosis_failed", str(exc))
@@ -36,12 +36,7 @@ class IncidentFlow:
         for action in self._policy.actions_for(incident.pattern, "auto"):
             result = self._executor.run(action.action_id, incident, why="auto action per policy")
             incident.actions.append(
-                {
-                    "action_id": action.action_id,
-                    "mode": "auto",
-                    "status": "executed" if result["status"] == "ok" else "failed",
-                    "executed_at": self._clock.now(),
-                }
+                action_record(action.action_id, "auto", result, self._clock.now())
             )
 
         approval_actions = self._policy.actions_for(incident.pattern, "approval")
@@ -55,12 +50,7 @@ class IncidentFlow:
                 action_id, incident, why="holding action while awaiting approval"
             )
             incident.actions.append(
-                {
-                    "action_id": action_id,
-                    "mode": "holding",
-                    "status": "executed" if result["status"] == "ok" else "failed",
-                    "executed_at": self._clock.now(),
-                }
+                action_record(action_id, "holding", result, self._clock.now())
             )
         for action in approval_actions:
             self._approvals.request(incident, action)
@@ -69,12 +59,26 @@ class IncidentFlow:
     def finish(self, incident):
         escalated = any(a.get("status") == "escalated" for a in incident.actions)
         target = "ESCALATED" if escalated else "RESOLVED"
+        if target == "RESOLVED" and not self._health_restored(incident.pattern):
+            self._audit.record(
+                incident.incident_id,
+                "watcher",
+                "resolution_check_failed",
+                f"pattern={incident.pattern} still breaching after actions; escalating",
+            )
+            target = "ESCALATED"
         if incident.status != target:
             incident.advance(target)
         path = self._reporter.write(incident, self._audit.entries_for(incident.incident_id))
         self._audit.record(incident.incident_id, "ai", "incident_report_written", str(path))
         self._store.save(incident)
         self._detector.mark_resolved(incident.pattern)
+
+    def _health_restored(self, pattern) -> bool:
+        if self._sampler is None:
+            return True  # no live sampler wired (tests); trust action results
+        snapshot = self._sampler.sample()
+        return not self._detector.is_breaching(snapshot, pattern)
 
 
 class WatcherLoop:

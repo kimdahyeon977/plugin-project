@@ -2,6 +2,8 @@
 
 set -euo pipefail
 
+cd "${CLAUDE_PROJECT_DIR:-$(dirname "$0")/../..}"
+
 mkdir -p .claude
 
 if [ -d "tests" ]; then

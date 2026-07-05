@@ -49,11 +49,27 @@ class Detector:
     def observe_unreachable(self, ts: float) -> list:
         return self._update({"CONNECTIVITY_OUTAGE"}, ts)
 
+    def is_breaching(self, sample, pattern: str) -> bool:
+        """Health re-check before an incident is closed. An unreachable or
+        invalid sample counts as still breaching — never resolve blind."""
+        if sample is None or self._invalid_fields_reason(sample):
+            return True
+        return pattern in self._breaches(sample)
+
     def mark_resolved(self, pattern: str):
         self._active.pop(pattern, None)
         self._breach_start.pop(pattern, None)
 
     def _invalid_reason(self, sample):
+        reason = self._invalid_fields_reason(sample)
+        if reason:
+            return reason
+        if self._last_ts is not None and float(sample["timestamp"]) <= self._last_ts:
+            return f"out-of-order sample ts={sample['timestamp']!r}"
+        return None
+
+    @staticmethod
+    def _invalid_fields_reason(sample):
         for field in _REQUIRED_FIELDS:
             if field not in sample:
                 return f"missing field '{field}'"
@@ -68,8 +84,6 @@ class Detector:
         for field in _RATE_FIELDS:
             if not 0 <= sample[field] <= 1:
                 return f"rate '{field}' outside [0,1]: {sample[field]!r}"
-        if self._last_ts is not None and float(sample["timestamp"]) <= self._last_ts:
-            return f"out-of-order sample ts={sample['timestamp']!r}"
         return None
 
     def _breaches(self, s) -> set:
